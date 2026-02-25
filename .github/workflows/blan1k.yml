@@ -1,0 +1,67 @@
+name: Windows Build with Installer
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+jobs:
+  build-with-installer:
+    runs-on: windows-latest
+    
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          repository: zrax/pycdc
+          ref: master
+
+      - name: Add msbuild to PATH
+        uses: microsoft/setup-msbuild@v1.1
+
+      - name: Configure with CMake
+        run: |
+          mkdir build
+          cd build
+          cmake .. -DCMAKE_BUILD_TYPE=Release -A x64
+
+      - name: Build with MSBuild
+        run: |
+          cd build
+          msbuild pycdc.sln /p:Configuration=Release /p:Platform=x64 /m
+
+      - name: Prepare files for installer
+        run: |
+          mkdir installer-files
+          copy build\Release\pycdc.exe installer-files\
+          copy build\Release\pycdas.exe installer-files\
+          copy LICENSE installer-files\
+          copy README.markdown installer-files\README.txt
+          
+          # Create a simple batch file for easy usage
+          echo @echo off > installer-files\run_pycdc.bat
+          echo pycdc.exe %%* >> installer-files\run_pycdc.bat
+          
+          echo @echo off > installer-files\run_pycdas.bat
+          echo pycdas.exe %%* >> installer-files\run_pycdas.bat
+
+      - name: Create simple ZIP package
+        run: |
+          powershell Compress-Archive -Path installer-files\* -DestinationPath pycdc-windows-portable.zip
+
+      - name: Upload portable ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: pycdc-windows-portable
+          path: pycdc-windows-portable.zip
+
+      - name: Upload individual EXEs
+        uses: actions/upload-artifact@v4
+        with:
+          name: pycdc-windows-executables
+          path: |
+            installer-files/pycdc.exe
+            installer-files/pycdas.exe
+            installer-files/LICENSE
+            installer-files/*.bat
