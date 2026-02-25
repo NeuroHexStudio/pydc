@@ -1,145 +1,22 @@
-name: Build pycdc
+# save as build-windows.ps1
+$ErrorActionPreference = "Stop"
 
-on:
-  push:
-    tags:
-      - 'v*'  # Trigger on version tags
-  workflow_dispatch:  # Allow manual triggering
-  schedule:
-    - cron: '0 0 1 * *'  # Monthly build to get latest updates
+Write-Host "Building pycdc for Windows..." -ForegroundColor Green
 
-jobs:
-  build:
-    name: Build on ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        include:
-          - os: ubuntu-latest
-            artifact_name: pycdc-linux
-            cc: gcc
-            cxx: g++
-          - os: windows-latest
-            artifact_name: pycdc-windows
-            cc: cl
-            cxx: cl
-          - os: macos-latest
-            artifact_name: pycdc-macos
-            cc: clang
-            cxx: clang++
+# Create build directory
+New-Item -ItemType Directory -Force -Path "build" | Out-Null
+Set-Location "build"
 
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          repository: zrax/pycdc
-          ref: master
+# Configure CMake
+Write-Host "Configuring with CMake..." -ForegroundColor Yellow
+cmake .. -DCMAKE_BUILD_TYPE=Release -A x64
 
-      - name: Set up CMake
-        uses: lukka/get-cmake@latest
+# Build
+Write-Host "Building executables..." -ForegroundColor Yellow
+cmake --build . --config Release --parallel
 
-      - name: Configure build environment (Linux/macOS)
-        if: runner.os != 'Windows'
-        run: |
-          mkdir -p build
-          cd build
-          cmake .. -DCMAKE_BUILD_TYPE=Release
+# Check results
+Write-Host "Build complete! Executables:" -ForegroundColor Green
+Get-ChildItem -Path "Release\*.exe"
 
-      - name: Configure build environment (Windows)
-        if: runner.os == 'Windows'
-        run: |
-          mkdir -p build
-          cd build
-          cmake .. -DCMAKE_BUILD_TYPE=Release
-
-      - name: Build (Linux/macOS)
-        if: runner.os != 'Windows'
-        run: |
-          cd build
-          make -j$(nproc)
-
-      - name: Build (Windows)
-        if: runner.os == 'Windows'
-        run: |
-          cd build
-          cmake --build . --config Release --parallel
-
-      - name: Test (Linux/macOS)
-        if: runner.os != 'Windows'
-        continue-on-error: true
-        run: |
-          cd build
-          make check
-
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.artifact_name }}
-          path: |
-            build/pycdc*
-            build/Release/pycdc*
-          if-no-files-found: warn
-
-  create-release:
-    name: Create Release
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      
-    steps:
-      - name: Download all artifacts
-        uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-
-      - name: Create release archives
-        run: |
-          cd artifacts
-          for dir in */; do
-            dir_name=${dir%/}
-            if [ -d "$dir_name" ]; then
-              cd "$dir_name"
-              zip -r "../../${dir_name}.zip" .
-              cd ..
-            fi
-          done
-
-      - name: Get tag name
-        id: get_tag
-        run: echo "tag_name=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
-
-      - name: Create Release
-        uses: softprops/action-gh-release@v1
-        with:
-          name: Release ${{ steps.get_tag.outputs.tag_name }}
-          tag_name: ${{ steps.get_tag.outputs.tag_name }}
-          files: |
-            *.zip
-          draft: false
-          prerelease: false
-          generate_release_notes: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  nightly-build:
-    name: Nightly Build
-    if: github.event_name == 'schedule'
-    needs: build
-    runs-on: ubuntu-latest
-    
-    steps:
-      - name: Download all artifacts
-        uses: actions/download-artifact@v4
-        with:
-          path: nightly-artifacts
-
-      - name: Create nightly release
-        uses: actions/upload-artifact@v4
-        with:
-          name: pycdc-nightly-${{ github.run_id }}
-          path: nightly-artifacts/
-          retention-days: 30
+Set-Location ..
